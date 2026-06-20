@@ -9,8 +9,8 @@ public class Main {
     public static void main(String[] args) throws Exception {
 
         Scanner scanner = new Scanner(System.in);
-        // Save the original standard output to restore it after builtin redirections
         PrintStream originalOut = System.out;
+        PrintStream originalErr = System.err;
 
         while (true) {
             originalOut.print("$ ");
@@ -29,14 +29,22 @@ public class Main {
             // --- REDIRECTION HANDLING ---
             String redirectFile = null;
             int redirectIndex = -1;
+            boolean isErrorRedirect = false; // Tracks if we are redirecting stderr (2>) instead of stdout
 
-            // Scan tokens backwards or forwards to detect > or 1>
             for (int i = 0; i < tokens.size(); i++) {
                 String token = tokens.get(i);
                 if (token.equals(">") || token.equals("1>")) {
                     if (i + 1 < tokens.size()) {
                         redirectFile = tokens.get(i + 1);
                         redirectIndex = i;
+                        isErrorRedirect = false;
+                        break;
+                    }
+                } else if (token.equals("2>")) {
+                    if (i + 1 < tokens.size()) {
+                        redirectFile = tokens.get(i + 1);
+                        redirectIndex = i;
+                        isErrorRedirect = true;
                         break;
                     }
                 }
@@ -54,21 +62,24 @@ public class Main {
 
             String command = cmdTokens.get(0);
 
-            // Set up redirection stream if requested (applies to builtins)
+            // Set up redirection stream if requested
             PrintStream fileOut = null;
             if (redirectFile != null) {
                 try {
                     File file = new File(redirectFile);
-                    // Ensure parent directories exist
                     if (file.getParentFile() != null) {
                         file.getParentFile().mkdirs();
                     }
-                    fileOut = new PrintStream(new FileOutputStream(file, false)); // false = overwrite mode
+                    fileOut = new PrintStream(new FileOutputStream(file, false)); // false = overwrite
                 } catch (Exception e) {
-                    System.err.println("Shell error: Cannot write to file " + redirectFile);
+                    originalErr.println("Shell error: Cannot write to file " + redirectFile);
                     continue;
                 }
             }
+
+            // Helper variables to easily direct output for builtins
+            PrintStream outStream = (redirectFile != null && !isErrorRedirect) ? fileOut : originalOut;
+            PrintStream errStream = (redirectFile != null && isErrorRedirect) ? fileOut : originalErr;
 
             // --- COMMAND ROUTING ---
             if (command.equals("exit")) {
@@ -79,20 +90,12 @@ public class Main {
             else if (command.equals("echo")) {
                 List<String> echoArgs = cmdTokens.subList(1, cmdTokens.size());
                 String output = String.join(" ", echoArgs);
-                if (fileOut != null) {
-                    fileOut.println(output);
-                } else {
-                    originalOut.println(output);
-                }
+                outStream.println(output);
             }
 
             else if (command.equals("pwd")) {
                 String output = System.getProperty("user.dir");
-                if (fileOut != null) {
-                    fileOut.println(output);
-                } else {
-                    originalOut.println(output);
-                }
+                outStream.println(output);
             }
 
             else if (command.equals("cd")) {
@@ -118,10 +121,10 @@ public class Main {
                     if (destination.exists() && destination.isDirectory()) {
                         System.setProperty("user.dir", destination.getAbsolutePath());
                     } else {
-                        System.err.println("cd: " + originalTarget + ": No such file or directory");
+                        errStream.println("cd: " + originalTarget + ": No such file or directory");
                     }
                 } catch (Exception e) {
-                    System.err.println("cd: " + originalTarget + ": No such file or directory");
+                    errStream.println("cd: " + originalTarget + ": No such file or directory");
                 }
             }
 
@@ -144,12 +147,7 @@ public class Main {
                         output = targetCmd + ": not found";
                     }
                 }
-
-                if (fileOut != null) {
-                    fileOut.println(output);
-                } else {
-                    originalOut.println(output);
-                }
+                outStream.println(output);
             }
 
             else {
@@ -165,10 +163,16 @@ public class Main {
                     pb.directory(new File(System.getProperty("user.dir")));
                     
                     if (redirectFile != null) {
-                        // Redirect standard output to the file
-                        pb.redirectOutput(new File(redirectFile));
-                        // Standard error remains bound to the console
-                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                        File targetFile = new File(redirectFile);
+                        if (isErrorRedirect) {
+                            // 2> scenario: redirect stderr, inherit stdout
+                            pb.redirectError(targetFile);
+                            pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                        } else {
+                            // > or 1> scenario: redirect stdout, inherit stderr
+                            pb.redirectOutput(targetFile);
+                            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                        }
                         pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
                     } else {
                         pb.inheritIO();
@@ -177,7 +181,7 @@ public class Main {
                     Process process = pb.start();
                     process.waitFor();
                 } else {
-                    System.err.println(command + ": command not found");
+                    errStream.println(command + ": command not found");
                 }
             }
 
