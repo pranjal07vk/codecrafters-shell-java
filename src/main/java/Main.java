@@ -6,6 +6,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class Main {
+    // Global background job counter
+    private static int jobCounter = 1;
+
     public static void main(String[] args) throws Exception {
 
         Scanner scanner = new Scanner(System.in);
@@ -26,11 +29,24 @@ public class Main {
                 continue;
             }
 
+            // --- BACKGROUND JOB CHECK ---
+            boolean isBackground = false;
+            // Check if the final parsed token matches the background operator
+            if (tokens.get(tokens.size() - 1).equals("&")) {
+                isBackground = true;
+                // Remove the '&' token so it doesn't pollute standard executable arguments
+                tokens.remove(tokens.size() - 1);
+            }
+
+            if (tokens.isEmpty()) {
+                continue;
+            }
+
             // --- REDIRECTION HANDLING ---
             String redirectFile = null;
             int redirectIndex = -1;
             boolean isErrorRedirect = false; 
-            boolean isAppend = false; // Tracks whether to append (true) or overwrite (false)
+            boolean isAppend = false; 
 
             for (int i = 0; i < tokens.size(); i++) {
                 String token = tokens.get(i);
@@ -58,7 +74,7 @@ public class Main {
                         isAppend = false;
                         break;
                     }
-                } else if (token.equals("2>>")) { // Catch standard error append operator
+                } else if (token.equals("2>>")) { 
                     if (i + 1 < tokens.size()) {
                         redirectFile = tokens.get(i + 1);
                         redirectIndex = i;
@@ -118,8 +134,7 @@ public class Main {
             }
 
             else if (command.equals("jobs")) {
-                // For this stage, jobs is a builtin with an empty implementation.
-                // It generates no output and simply returns to the terminal input prompt loop.
+                // Background tracking metadata collection stage (stubbed empty out)
             }
 
             else if (command.equals("cd")) {
@@ -162,7 +177,7 @@ public class Main {
                     || targetCmd.equals("type")
                     || targetCmd.equals("pwd")
                     || targetCmd.equals("cd")
-                    || targetCmd.equals("jobs")) { // Registered jobs here
+                    || targetCmd.equals("jobs")) { 
                     output = targetCmd + " is a shell builtin";
                 } else {
                     String fullPath = findInPath(targetCmd);
@@ -176,7 +191,7 @@ public class Main {
             }
 
             else {
-                // External System Binaries (e.g., cat, ls)
+                // External System Binaries (e.g., cat, ls, sleep)
                 String fullPath = findInPath(command);
 
                 if (fullPath != null) {
@@ -210,7 +225,16 @@ public class Main {
                     }
                     
                     Process process = pb.start();
-                    process.waitFor();
+                    
+                    if (isBackground) {
+                        // Print information regarding background process initiation [JOB_ID] PID
+                        originalOut.println("[" + jobCounter + "] " + process.pid());
+                        jobCounter++;
+                        // DO NOT wait for execution closure - bypass process.waitFor() to return to prompt instantly
+                    } else {
+                        // Foreground execution waits for the exit signal sequentially
+                        process.waitFor();
+                    }
                 } else {
                     errStream.println(command + ": command not found");
                 }
