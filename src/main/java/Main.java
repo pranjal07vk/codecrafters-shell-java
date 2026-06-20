@@ -9,13 +9,13 @@ public class Main {
     // Helper class to store background job metadata
     private static class BackgroundJob {
         int id;
-        long pid;
+        Process process; // Store Process instance to dynamically poll lifetime status
         String status;
         String commandString;
 
-        BackgroundJob(int id, long pid, String status, String commandString) {
+        BackgroundJob(int id, Process process, String status, String commandString) {
             this.id = id;
-            this.pid = pid;
+            this.process = process;
             this.status = status;
             this.commandString = commandString;
         }
@@ -153,19 +153,38 @@ public class Main {
 
             else if (command.equals("jobs")) {
                 int totalJobs = activeJobs.size();
+                List<BackgroundJob> jobsToRemove = new ArrayList<>();
+
                 for (int i = 0; i < totalJobs; i++) {
                     BackgroundJob job = activeJobs.get(i);
-                    char marker = ' '; // Default fallback marker space
-
-                    if (i == totalJobs - 1) {
-                        marker = '+'; // Most recent background task
-                    } else if (i == totalJobs - 2) {
-                        marker = '-'; // Second most recent task
+                    
+                    // Non-blockingly check if background system thread process completed 
+                    if (!job.process.isAlive()) {
+                        job.status = "Done";
                     }
 
-                    // Format string ensures precise positioning structure: [%d]%c  %-24s%s
-                    outStream.printf("[%d]%c  %-24s%s\n", job.id, marker, job.status, job.commandString);
+                    char marker = ' '; 
+                    if (i == totalJobs - 1) {
+                        marker = '+'; 
+                    } else if (i == totalJobs - 2) {
+                        marker = '-'; 
+                    }
+
+                    String displayCommand = job.commandString;
+                    if (job.status.equals("Done")) {
+                        // Strip trailing background execution character token if job completed
+                        if (displayCommand.endsWith("&")) {
+                            displayCommand = displayCommand.substring(0, displayCommand.lastIndexOf('&')).trim();
+                        }
+                        jobsToRemove.add(job);
+                    }
+
+                    // Precise structural print specification logic
+                    outStream.printf("[%d]%c  %-24s%s\n", job.id, marker, job.status, displayCommand);
                 }
+
+                // Reap finished jobs out of system arrays list so they do not print next iteration
+                activeJobs.removeAll(jobsToRemove);
             }
 
             else if (command.equals("cd")) {
@@ -258,11 +277,11 @@ public class Main {
                     Process process = pb.start();
                     
                     if (isBackground) {
-                        // Print background metadata information
+                        // Print background tracking initialization metadata information
                         originalOut.println("[" + jobCounter + "] " + process.pid());
                         
-                        // Register background metadata globally
-                        activeJobs.add(new BackgroundJob(jobCounter, process.pid(), "Running", rawCommandString));
+                        // Register background metadata globally with child process entity
+                        activeJobs.add(new BackgroundJob(jobCounter, process, "Running", rawCommandString));
                         jobCounter++;
                     } else {
                         process.waitFor();
