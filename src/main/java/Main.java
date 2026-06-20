@@ -16,7 +16,7 @@ public class Main {
                 continue;
             }
 
-            // Parse the input into distinct tokens/arguments correctly handling single quotes
+            // Parse the input into distinct tokens/arguments correctly handling single and double quotes
             List<String> tokens = parseArguments(input);
             if (tokens.isEmpty()) {
                 continue;
@@ -29,7 +29,6 @@ public class Main {
             }
 
             else if (command.equals("echo")) {
-                // Join all arguments after 'echo' with a single space
                 List<String> echoArgs = tokens.subList(1, tokens.size());
                 System.out.println(String.join(" ", echoArgs));
             }
@@ -89,11 +88,9 @@ public class Main {
             }
 
             else {
-                // Handle External Commands (e.g. cat, custom_exe)
                 String fullPath = findInPath(command);
 
                 if (fullPath != null) {
-                    // ProcessBuilder wants the original executable name as argv[0]
                     ProcessBuilder pb = new ProcessBuilder(tokens);
                     pb.directory(new File(System.getProperty("user.dir")));
                     pb.inheritIO(); 
@@ -108,35 +105,47 @@ public class Main {
     }
 
     /**
-     * Parses a command line string into a list of arguments, respecting single quotes.
+     * Parses a command line string into a list of arguments, respecting single and double quotes.
      */
     private static List<String> parseArguments(String input) {
         List<String> tokens = new ArrayList<>();
         StringBuilder currentToken = new StringBuilder();
-        boolean insideQuotes = false;
-        boolean contentAdded = false; // Tracks if we've seen characters for the current token
+        
+        // Keeps track of the active quote block: '\0' means unquoted, '\'' is single, '"' is double
+        char currentQuote = '\0'; 
+        boolean contentAdded = false; 
 
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
 
-            if (c == '\'') {
-                insideQuotes = !insideQuotes;
-                contentAdded = true; // Even an empty pair of quotes '' counts as valid token boundary initiation
-            } else if (c == ' ' && !insideQuotes) {
-                // Space outside quotes ends the current argument
-                if (contentAdded || currentToken.length() > 0) {
-                    tokens.add(currentToken.toString());
-                    currentToken.setLength(0);
-                    contentAdded = false;
+            if (currentQuote == '\0') {
+                // If we aren't inside quotes, check if we're opening a new quote block
+                if (c == '\'' || c == '"') {
+                    currentQuote = c;
+                    contentAdded = true; 
+                } else if (c == ' ') {
+                    // Space outside quotes ends the current token
+                    if (contentAdded || currentToken.length() > 0) {
+                        tokens.add(currentToken.toString());
+                        currentToken.setLength(0);
+                        contentAdded = false;
+                    }
+                } else {
+                    currentToken.append(c);
+                    contentAdded = true;
                 }
             } else {
-                // Normal character or space inside quotes
-                currentToken.append(c);
-                contentAdded = true;
+                // If we are currently inside a quote block, check if this character closes it
+                if (c == currentQuote) {
+                    currentQuote = '\0'; // Return to unquoted state
+                } else {
+                    // Treat everything else (including alternative quotes and spaces) as literal characters
+                    currentToken.append(c);
+                }
             }
         }
 
-        // Add the final token if one was being constructed
+        // Flush out any remaining token buffer content
         if (contentAdded || currentToken.length() > 0) {
             tokens.add(currentToken.toString());
         }
