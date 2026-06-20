@@ -32,6 +32,10 @@ public class Main {
         PrintStream originalErr = System.err;
 
         while (true) {
+            // --- AUTOMATIC REAPING POINT ---
+            // Check and print completed jobs immediately before showing the prompt
+            reapCompletedJobs(originalOut, true);
+
             originalOut.print("$ ");
             String input = scanner.nextLine().trim();
 
@@ -40,7 +44,6 @@ public class Main {
             }
 
             // Keep the original command string intact before breaking it up into tokens
-            // This ensures we preserve parameters exactly as written for background jobs listing
             String rawCommandString = input;
 
             // Parse the input into distinct tokens/arguments correctly handling quotes and backslashes
@@ -152,39 +155,9 @@ public class Main {
             }
 
             else if (command.equals("jobs")) {
-                int totalJobs = activeJobs.size();
-                List<BackgroundJob> jobsToRemove = new ArrayList<>();
-
-                for (int i = 0; i < totalJobs; i++) {
-                    BackgroundJob job = activeJobs.get(i);
-                    
-                    // Non-blockingly check if background system thread process completed 
-                    if (!job.process.isAlive()) {
-                        job.status = "Done";
-                    }
-
-                    char marker = ' '; 
-                    if (i == totalJobs - 1) {
-                        marker = '+'; 
-                    } else if (i == totalJobs - 2) {
-                        marker = '-'; 
-                    }
-
-                    String displayCommand = job.commandString;
-                    if (job.status.equals("Done")) {
-                        // Strip trailing background execution character token if job completed
-                        if (displayCommand.endsWith("&")) {
-                            displayCommand = displayCommand.substring(0, displayCommand.lastIndexOf('&')).trim();
-                        }
-                        jobsToRemove.add(job);
-                    }
-
-                    // Precise structural print specification logic
-                    outStream.printf("[%d]%c  %-24s%s\n", job.id, marker, job.status, displayCommand);
-                }
-
-                // Reap finished jobs out of system arrays list so they do not print next iteration
-                activeJobs.removeAll(jobsToRemove);
+                // --- BUILTIN REAPING POINT ---
+                // Print both Running and Done jobs, then clear Done items
+                reapCompletedJobs(outStream, false);
             }
 
             else if (command.equals("cd")) {
@@ -296,6 +269,53 @@ public class Main {
                 fileOut.close();
             }
         }
+    }
+
+    /**
+     * Reaps background processes, handles formatting states, and clears terminated instances.
+     * * @param outStream     The target output stream to print to.
+     * @param showOnlyDone If true, prints only jobs that just transitioned to "Done". 
+     * If false, prints all current statuses (Both Running and Done).
+     */
+    private static void reapCompletedJobs(PrintStream outStream, boolean showOnlyDone) {
+        int totalJobs = activeJobs.size();
+        List<BackgroundJob> jobsToRemove = new ArrayList<>();
+
+        for (int i = 0; i < totalJobs; i++) {
+            BackgroundJob job = activeJobs.get(i);
+            
+            // Non-blockingly check if background system process has finished
+            if (!job.process.isAlive()) {
+                job.status = "Done";
+            }
+
+            // Skip printing running jobs if we're only performing automatic prompt reaping
+            if (showOnlyDone && job.status.equals("Running")) {
+                continue;
+            }
+
+            // Calculate current markers dynamically based on the active state view index
+            char marker = ' '; 
+            if (i == totalJobs - 1) {
+                marker = '+'; 
+            } else if (i == totalJobs - 2) {
+                marker = '-'; 
+            }
+
+            String displayCommand = job.commandString;
+            if (job.status.equals("Done")) {
+                if (displayCommand.endsWith("&")) {
+                    displayCommand = displayCommand.substring(0, displayCommand.lastIndexOf('&')).trim();
+                }
+                jobsToRemove.add(job);
+            }
+
+            // Print the job status row matching precise specifications
+            outStream.printf("[%d]%c  %-24s%s\n", job.id, marker, job.status, displayCommand);
+        }
+
+        // Clean out tracked jobs that have completed execution
+        activeJobs.removeAll(jobsToRemove);
     }
 
     /**
