@@ -28,17 +28,16 @@ public class Main {
                 System.out.println(System.getProperty("user.dir"));
             }
 
-            // 1. Handle "cd" command execution
             else if (input.startsWith("cd ")) {
-
                 String targetPath = input.substring(3).trim();
+                String originalTarget = targetPath; // Keep record for printing errors accurately
 
+                // Explicitly read the HOME environment variable as instructed
                 if (targetPath.equals("~")) {
-                    targetPath = System.getProperty("user.home");
+                    targetPath = System.getenv("HOME");
                 }
 
                 File currentDir = new File(System.getProperty("user.dir"));
-
                 File destination;
 
                 if (new File(targetPath).isAbsolute()) {
@@ -51,25 +50,18 @@ public class Main {
                     destination = destination.getCanonicalFile();
 
                     if (destination.exists() && destination.isDirectory()) {
-                        System.setProperty("user.dir",
-                        destination.getAbsolutePath());
+                        System.setProperty("user.dir", destination.getAbsolutePath());
                     } else {
-                        System.out.println(
-                        "cd: " + targetPath +
-                        ": No such file or directory");
+                        System.out.println("cd: " + originalTarget + ": No such file or directory");
                     }
-
                 } catch (Exception e) {
-                    System.out.println(
-                    "cd: " + targetPath +
-                    ": No such file or directory");
+                    System.out.println("cd: " + originalTarget + ": No such file or directory");
                 }
             }
 
             else if (input.startsWith("type ")) {
                 String command = input.substring(5);
 
-                // 2. Add "cd" to the recognized builtins list
                 if (command.equals("echo")  
                     || command.equals("exit")
                     || command.equals("type")
@@ -101,10 +93,7 @@ public class Main {
                     }
 
                     ProcessBuilder pb = new ProcessBuilder(commandWithArgs);
-                    
-                    // 3. Keep ProcessBuilder in sync with our updated working directory
                     pb.directory(new File(System.getProperty("user.dir")));
-                    
                     pb.inheritIO(); 
                     
                     Process process = pb.start();
