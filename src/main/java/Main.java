@@ -6,8 +6,24 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class Main {
-    // Global background job counter
+    // Helper class to store background job metadata
+    private static class BackgroundJob {
+        int id;
+        long pid;
+        String status;
+        String commandString;
+
+        BackgroundJob(int id, long pid, String status, String commandString) {
+            this.id = id;
+            this.pid = pid;
+            this.status = status;
+            this.commandString = commandString;
+        }
+    }
+
+    // Global job counter and the list of active background jobs
     private static int jobCounter = 1;
+    private static final List<BackgroundJob> activeJobs = new ArrayList<>();
 
     public static void main(String[] args) throws Exception {
 
@@ -23,6 +39,10 @@ public class Main {
                 continue;
             }
 
+            // Keep the original command string intact before breaking it up into tokens
+            // This ensures we preserve parameters exactly as written for background jobs listing
+            String rawCommandString = input;
+
             // Parse the input into distinct tokens/arguments correctly handling quotes and backslashes
             List<String> tokens = parseArguments(input);
             if (tokens.isEmpty()) {
@@ -31,10 +51,8 @@ public class Main {
 
             // --- BACKGROUND JOB CHECK ---
             boolean isBackground = false;
-            // Check if the final parsed token matches the background operator
             if (tokens.get(tokens.size() - 1).equals("&")) {
                 isBackground = true;
-                // Remove the '&' token so it doesn't pollute standard executable arguments
                 tokens.remove(tokens.size() - 1);
             }
 
@@ -134,7 +152,11 @@ public class Main {
             }
 
             else if (command.equals("jobs")) {
-                // Background tracking metadata collection stage (stubbed empty out)
+                // List tracked jobs with proper spacing formatting applied
+                for (BackgroundJob job : activeJobs) {
+                    // %-24s pads "Running" with spaces to ensure a strict 24-character width block
+                    outStream.printf("[%d]+  %-24s%s\n", job.id, job.status, job.commandString);
+                }
             }
 
             else if (command.equals("cd")) {
@@ -227,12 +249,13 @@ public class Main {
                     Process process = pb.start();
                     
                     if (isBackground) {
-                        // Print information regarding background process initiation [JOB_ID] PID
+                        // Print background metadata information
                         originalOut.println("[" + jobCounter + "] " + process.pid());
+                        
+                        // Register background metadata globally
+                        activeJobs.add(new BackgroundJob(jobCounter, process.pid(), "Running", rawCommandString));
                         jobCounter++;
-                        // DO NOT wait for execution closure - bypass process.waitFor() to return to prompt instantly
                     } else {
-                        // Foreground execution waits for the exit signal sequentially
                         process.waitFor();
                     }
                 } else {
