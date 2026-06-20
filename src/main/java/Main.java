@@ -29,7 +29,8 @@ public class Main {
             // --- REDIRECTION HANDLING ---
             String redirectFile = null;
             int redirectIndex = -1;
-            boolean isErrorRedirect = false; // Tracks if we are redirecting stderr (2>) instead of stdout
+            boolean isErrorRedirect = false; 
+            boolean isAppend = false; // Tracks whether to append (true) or overwrite (false)
 
             for (int i = 0; i < tokens.size(); i++) {
                 String token = tokens.get(i);
@@ -38,6 +39,15 @@ public class Main {
                         redirectFile = tokens.get(i + 1);
                         redirectIndex = i;
                         isErrorRedirect = false;
+                        isAppend = false;
+                        break;
+                    }
+                } else if (token.equals(">>") || token.equals("1>>")) {
+                    if (i + 1 < tokens.size()) {
+                        redirectFile = tokens.get(i + 1);
+                        redirectIndex = i;
+                        isErrorRedirect = false;
+                        isAppend = true;
                         break;
                     }
                 } else if (token.equals("2>")) {
@@ -45,6 +55,7 @@ public class Main {
                         redirectFile = tokens.get(i + 1);
                         redirectIndex = i;
                         isErrorRedirect = true;
+                        isAppend = false;
                         break;
                     }
                 }
@@ -70,7 +81,8 @@ public class Main {
                     if (file.getParentFile() != null) {
                         file.getParentFile().mkdirs();
                     }
-                    fileOut = new PrintStream(new FileOutputStream(file, false)); // false = overwrite
+                    // Use the isAppend boolean configuration flag here
+                    fileOut = new PrintStream(new FileOutputStream(file, isAppend)); 
                 } catch (Exception e) {
                     originalErr.println("Shell error: Cannot write to file " + redirectFile);
                     continue;
@@ -165,12 +177,15 @@ public class Main {
                     if (redirectFile != null) {
                         File targetFile = new File(redirectFile);
                         if (isErrorRedirect) {
-                            // 2> scenario: redirect stderr, inherit stdout
                             pb.redirectError(targetFile);
                             pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                         } else {
-                            // > or 1> scenario: redirect stdout, inherit stderr
-                            pb.redirectOutput(targetFile);
+                            if (isAppend) {
+                                // Configure ProcessBuilder to append standard out safely
+                                pb.redirectOutput(ProcessBuilder.Redirect.appendTo(targetFile));
+                            } else {
+                                pb.redirectOutput(targetFile);
+                            }
                             pb.redirectError(ProcessBuilder.Redirect.INHERIT);
                         }
                         pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
