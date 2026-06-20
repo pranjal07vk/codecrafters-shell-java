@@ -57,76 +57,118 @@ public class Main {
                 continue;
             }
 
-            // --- PIPELINE DETECTOR ---
-            int pipeIndex = -1;
-            for (int i = 0; i < tokens.size(); i++) {
-                if (tokens.get(i).equals("|")) {
-                    pipeIndex = i;
-                    break;
+            // --- MULTI-STAGE PIPELINE DETECTOR ---
+            boolean hasPipe = false;
+            List<List<String>> pipelineCommands = new ArrayList<>();
+            List<String> currentCmdTokens = new ArrayList<>();
+
+            for (String token : tokens) {
+                if (token.equals("|")) {
+                    hasPipe = true;
+                    if (!currentCmdTokens.isEmpty()) {
+                        pipelineCommands.add(currentCmdTokens);
+                        currentCmdTokens = new ArrayList<>();
+                    }
+                } else {
+                    currentCmdTokens.add(token);
                 }
             }
+            if (!currentCmdTokens.isEmpty()) {
+                pipelineCommands.add(currentCmdTokens);
+            }
 
-            if (pipeIndex != -1) {
-                List<String> leftCmdTokens = new ArrayList<>(tokens.subList(0, pipeIndex));
-                List<String> rightCmdTokens = new ArrayList<>(tokens.subList(pipeIndex + 1, tokens.size()));
-
-                if (leftCmdTokens.isEmpty() || rightCmdTokens.isEmpty()) {
+            if (hasPipe) {
+                if (pipelineCommands.isEmpty() || pipelineCommands.size() < 2) {
                     originalErr.println("Shell error: Invalid pipeline configuration");
                     continue;
                 }
 
-                boolean leftIsBuiltin = isBuiltin(leftCmdTokens.get(0));
-                boolean rightIsBuiltin = isBuiltin(rightCmdTokens.get(0));
-
-                // Pure external-to-external process execution optimization
-                if (!leftIsBuiltin && !rightIsBuiltin) {
-                    String leftFullPath = findInPath(leftCmdTokens.get(0));
-                    String rightFullPath = findInPath(rightCmdTokens.get(0));
-
-                    if (leftFullPath == null) {
-                        originalErr.println(leftCmdTokens.get(0) + ": command not found");
-                        continue;
+                // Check if any command in the chain is a shell builtin
+                boolean absoluteExternalPipeline = true;
+                for (List<String> cmd : pipelineCommands) {
+                    if (isBuiltin(cmd.get(0))) {
+                        absoluteExternalPipeline = false;
+                        break;
                     }
-                    if (rightFullPath == null) {
-                        originalErr.println(rightCmdTokens.get(0) + ": command not found");
-                        continue;
-                    }
+                }
 
-                    // Preserve argv[0] unless it explicitly relies on file separators
-                    if (leftCmdTokens.get(0).contains(File.separator)) leftCmdTokens.set(0, leftFullPath);
-                    if (rightCmdTokens.get(0).contains(File.separator)) rightCmdTokens.set(0, rightFullPath);
+                if (absoluteExternalPipeline) {
+                    // Pure External Multi-Stage Pipeline (Native OS Optimization)
+                    List<ProcessBuilder> builders = new ArrayList<>();
+                    boolean errorFound = false;
 
-                    ProcessBuilder pbLeft = new ProcessBuilder(leftCmdTokens);
-                    ProcessBuilder pbRight = new ProcessBuilder(rightCmdTokens);
+                    for (int i = 0; i < pipelineCommands.size(); i++) {
+                        List<String> cmdTokens = pipelineCommands.get(i);
+                        String command = cmdTokens.get(0);
+                        String fullPath = findInPath(command);
 
-                    pbLeft.directory(new File(System.getProperty("user.dir")));
-                    pbRight.directory(new File(System.getProperty("user.dir")));
-
-                    pbLeft.redirectInput(ProcessBuilder.Redirect.INHERIT);
-                    pbLeft.redirectError(ProcessBuilder.Redirect.INHERIT);
-                    pbRight.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                    pbRight.redirectError(ProcessBuilder.Redirect.INHERIT);
-
-                    List<Process> pipeline = ProcessBuilder.startPipeline(List.of(pbLeft, pbRight));
-                    pipeline.get(1).waitFor();
-                } else {
-                    // Hybrid Pipeline processing fallback (Built-ins involved)
-                    PipedOutputStream pipeOut = new PipedOutputStream();
-                    PipedInputStream pipeIn = new PipedInputStream(pipeOut);
-                    PrintStream leftOutStream = new PrintStream(pipeOut, true);
-
-                    Thread leftThread = new Thread(() -> {
-                        try {
-                            executeSingleCommand(leftCmdTokens, System.in, leftOutStream, originalErr);
-                        } catch (Exception e) {
-                        } finally {
-                            leftOutStream.close();
+                        if (fullPath == null) {
+                            originalErr.println(command + ": command not found");
+                            errorFound = true;
+                            break;
                         }
-                    });
 
-                    leftThread.start();
-                    executeSingleCommand(rightCmdTokens, pipeIn, originalOut, originalErr);
-                    leftThread.join();
+                        if (command.contains(File.separator)) {
+                            cmdTokens.set(0, fullPath);
+                        }
+
+                        ProcessBuilder pb = new ProcessBuilder(cmdTokens);
+                        pb.directory(new File(System.getProperty("user.dir")));
+
+                        // Connect endpoints to console environment
+                        if (i == 0) pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                        if (i == pipelineCommands.size() - 1) pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+
+                        builders.add(pb);
+                    }
+
+                    if (errorFound) continue;
+
+                    List<Process> pipeline = ProcessBuilder.startPipeline(builders);
+                    // Wait for the final command in the chain to complete execution
+                    pipeline.get(pipeline.size() - 1).waitFor();
+
+                } else {
+                    // Hybrid Pipeline Route (Involving Shell Built-ins)
+                    InputStream currentIn = System.in;
+                    List<Thread> pipelineThreads = new ArrayList<>();
+                    
+                    for (int i = 0; i < pipelineCommands.size(); i++) {
+                        List<String> cmdTokens = pipelineCommands.get(i);
+                        boolean isLast = (i == pipelineCommands.size() - 1);
+                        
+                        InputStream stepIn = currentIn;
+                        PrintStream stepOut;
+                        PipedOutputStream nextPipeOut = null;
+
+                        if (!isLast) {
+                            nextPipeOut = new PipedOutputStream();
+                            PipedInputStream nextPipeIn = new PipedInputStream(nextPipeOut);
+                            stepOut = new PrintStream(nextPipeOut, true);
+                            currentIn = nextPipeIn; // Route input for next command stage
+                        } else {
+                            stepOut = originalOut;
+                        }
+
+                        final PrintStream finalStepOut = stepOut;
+                        Thread stepThread = new Thread(() -> {
+                            try {
+                                executeSingleCommand(cmdTokens, stepIn, finalStepOut, originalErr);
+                            } catch (Exception e) {
+                            } finally {
+                                if (!isLast) finalStepOut.close();
+                            }
+                        });
+
+                        pipelineThreads.add(stepThread);
+                        stepThread.start();
+                    }
+
+                    // Await full multi-stage lifecycle finalization sequence
+                    for (Thread thread : pipelineThreads) {
+                        thread.join();
+                    }
                 }
                 continue;
             }
