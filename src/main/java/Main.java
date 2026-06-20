@@ -105,7 +105,7 @@ public class Main {
     }
 
     /**
-     * Parses a command line string into a list of arguments, respecting single quotes, double quotes, and unquoted backslashes.
+     * Parses a command line string into a list of arguments, respecting single quotes, double quotes, and backslashes.
      */
     private static List<String> parseArguments(String input) {
         List<String> tokens = new ArrayList<>();
@@ -118,11 +118,10 @@ public class Main {
             char c = input.charAt(i);
 
             if (currentQuote == '\0') {
-                // Handle unquoted backslash escaping
+                // Handle unquoted backslash escaping (always escapes the next char)
                 if (c == '\\') {
-                    // Check if there's a character following the backslash to escape
                     if (i + 1 < input.length()) {
-                        i++; // Advance pointer to the escaped character
+                        i++; 
                         currentToken.append(input.charAt(i));
                         contentAdded = true;
                     }
@@ -142,6 +141,19 @@ public class Main {
             } else {
                 if (c == currentQuote) {
                     currentQuote = '\0'; 
+                } else if (currentQuote == '"' && c == '\\') {
+                    // Inside double quotes, look ahead to see if the backslash is an escape sequence
+                    if (i + 1 < input.length()) {
+                        char nextChar = input.charAt(i + 1);
+                        if (nextChar == '"' || nextChar == '\\' || nextChar == '$' || nextChar == '`') {
+                            i++; // Skip the backslash
+                            currentToken.append(nextChar); // Append the escaped character literally
+                        } else {
+                            currentToken.append(c); // Treat backslash as a literal '\'
+                        }
+                    } else {
+                        currentToken.append(c);
+                    }
                 } else {
                     currentToken.append(c);
                 }
