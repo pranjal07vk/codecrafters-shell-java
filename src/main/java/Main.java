@@ -91,6 +91,10 @@ public class Main {
                 String fullPath = findInPath(command);
 
                 if (fullPath != null) {
+                    // Critical Fix: Swap the token array command component with its actual verified absolute target.
+                    // This explicitly ensures that binaries containing spaces/special characters execute properly on the host OS layer.
+                    tokens.set(0, fullPath);
+
                     ProcessBuilder pb = new ProcessBuilder(tokens);
                     pb.directory(new File(System.getProperty("user.dir")));
                     pb.inheritIO(); 
@@ -118,7 +122,6 @@ public class Main {
             char c = input.charAt(i);
 
             if (currentQuote == '\0') {
-                // Handle unquoted backslash escaping (always escapes the next char)
                 if (c == '\\') {
                     if (i + 1 < input.length()) {
                         i++; 
@@ -142,14 +145,13 @@ public class Main {
                 if (c == currentQuote) {
                     currentQuote = '\0'; 
                 } else if (currentQuote == '"' && c == '\\') {
-                    // Inside double quotes, look ahead to see if the backslash is an escape sequence
                     if (i + 1 < input.length()) {
                         char nextChar = input.charAt(i + 1);
                         if (nextChar == '"' || nextChar == '\\' || nextChar == '$' || nextChar == '`') {
-                            i++; // Skip the backslash
-                            currentToken.append(nextChar); // Append the escaped character literally
+                            i++; 
+                            currentToken.append(nextChar); 
                         } else {
-                            currentToken.append(c); // Treat backslash as a literal '\'
+                            currentToken.append(c); 
                         }
                     } else {
                         currentToken.append(c);
