@@ -1,4 +1,6 @@
 import java.io.File;
+import java.io.PrintStream;
+import java.io.FileOutputStream;
 import java.util.Scanner;
 import java.util.ArrayList;
 import java.util.List;
@@ -7,9 +9,11 @@ public class Main {
     public static void main(String[] args) throws Exception {
 
         Scanner scanner = new Scanner(System.in);
+        // Save the original standard output to restore it after builtin redirections
+        PrintStream originalOut = System.out;
 
         while (true) {
-            System.out.print("$ ");
+            originalOut.print("$ ");
             String input = scanner.nextLine().trim();
 
             if (input.isEmpty()) {
@@ -22,24 +26,78 @@ public class Main {
                 continue;
             }
 
-            String command = tokens.get(0);
+            // --- REDIRECTION HANDLING ---
+            String redirectFile = null;
+            int redirectIndex = -1;
 
+            // Scan tokens backwards or forwards to detect > or 1>
+            for (int i = 0; i < tokens.size(); i++) {
+                String token = tokens.get(i);
+                if (token.equals(">") || token.equals("1>")) {
+                    if (i + 1 < tokens.size()) {
+                        redirectFile = tokens.get(i + 1);
+                        redirectIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            // If a redirection operator was found, truncate the tokens list so the command ignores them
+            List<String> cmdTokens = tokens;
+            if (redirectIndex != -1) {
+                cmdTokens = new ArrayList<>(tokens.subList(0, redirectIndex));
+            }
+
+            if (cmdTokens.isEmpty()) {
+                continue;
+            }
+
+            String command = cmdTokens.get(0);
+
+            // Set up redirection stream if requested (applies to builtins)
+            PrintStream fileOut = null;
+            if (redirectFile != null) {
+                try {
+                    File file = new File(redirectFile);
+                    // Ensure parent directories exist
+                    if (file.getParentFile() != null) {
+                        file.getParentFile().mkdirs();
+                    }
+                    fileOut = new PrintStream(new FileOutputStream(file, false)); // false = overwrite mode
+                } catch (Exception e) {
+                    System.err.println("Shell error: Cannot write to file " + redirectFile);
+                    continue;
+                }
+            }
+
+            // --- COMMAND ROUTING ---
             if (command.equals("exit")) {
+                if (fileOut != null) fileOut.close();
                 break;
             }
 
             else if (command.equals("echo")) {
-                List<String> echoArgs = tokens.subList(1, tokens.size());
-                System.out.println(String.join(" ", echoArgs));
+                List<String> echoArgs = cmdTokens.subList(1, cmdTokens.size());
+                String output = String.join(" ", echoArgs);
+                if (fileOut != null) {
+                    fileOut.println(output);
+                } else {
+                    originalOut.println(output);
+                }
             }
 
             else if (command.equals("pwd")) {
-                System.out.println(System.getProperty("user.dir"));
+                String output = System.getProperty("user.dir");
+                if (fileOut != null) {
+                    fileOut.println(output);
+                } else {
+                    originalOut.println(output);
+                }
             }
 
             else if (command.equals("cd")) {
-                if (tokens.size() < 2) continue;
-                String targetPath = tokens.get(1);
+                if (cmdTokens.size() < 2) continue;
+                String targetPath = cmdTokens.get(1);
                 String originalTarget = targetPath;
 
                 if (targetPath.equals("~")) {
@@ -60,53 +118,72 @@ public class Main {
                     if (destination.exists() && destination.isDirectory()) {
                         System.setProperty("user.dir", destination.getAbsolutePath());
                     } else {
-                        System.out.println("cd: " + originalTarget + ": No such file or directory");
+                        System.err.println("cd: " + originalTarget + ": No such file or directory");
                     }
                 } catch (Exception e) {
-                    System.out.println("cd: " + originalTarget + ": No such file or directory");
+                    System.err.println("cd: " + originalTarget + ": No such file or directory");
                 }
             }
 
             else if (command.equals("type")) {
-                if (tokens.size() < 2) continue;
-                String targetCmd = tokens.get(1);
+                if (cmdTokens.size() < 2) continue;
+                String targetCmd = cmdTokens.get(1);
+                String output;
 
                 if (targetCmd.equals("echo")  
                     || targetCmd.equals("exit")
                     || targetCmd.equals("type")
                     || targetCmd.equals("pwd")
                     || targetCmd.equals("cd")) {
-                    System.out.println(targetCmd + " is a shell builtin");
+                    output = targetCmd + " is a shell builtin";
                 } else {
                     String fullPath = findInPath(targetCmd);
                     if (fullPath != null) {
-                        System.out.println(targetCmd + " is " + fullPath);
+                        output = targetCmd + " is " + fullPath;
                     } else {
-                        System.out.println(targetCmd + ": not found");
+                        output = targetCmd + ": not found";
                     }
+                }
+
+                if (fileOut != null) {
+                    fileOut.println(output);
+                } else {
+                    originalOut.println(output);
                 }
             }
 
             else {
+                // External System Binaries (e.g., cat, ls)
                 String fullPath = findInPath(command);
 
                 if (fullPath != null) {
-                    // Check if the command contains a space or path separator. 
-                    // If it's a simple executable name, leave tokens.get(0) alone so Arg #0 is pristine.
-                    // If it contains spaces (like Stage #QJ0), we swap it with fullPath.
                     if (command.contains(" ") || command.contains(File.separator)) {
-                        tokens.set(0, fullPath);
+                        cmdTokens.set(0, fullPath);
                     }
 
-                    ProcessBuilder pb = new ProcessBuilder(tokens);
+                    ProcessBuilder pb = new ProcessBuilder(cmdTokens);
                     pb.directory(new File(System.getProperty("user.dir")));
-                    pb.inheritIO(); 
+                    
+                    if (redirectFile != null) {
+                        // Redirect standard output to the file
+                        pb.redirectOutput(new File(redirectFile));
+                        // Standard error remains bound to the console
+                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                        pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                    } else {
+                        pb.inheritIO();
+                    }
                     
                     Process process = pb.start();
                     process.waitFor();
                 } else {
-                    System.out.println(command + ": command not found");
+                    System.err.println(command + ": command not found");
                 }
+            }
+
+            // Cleanup stream assets for the next cycle loop
+            if (fileOut != null) {
+                fileOut.close();
             }
         }
     }
