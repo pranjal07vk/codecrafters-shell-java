@@ -1,6 +1,9 @@
 import java.io.File;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.FileOutputStream;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
 import java.util.Scanner;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,7 +36,6 @@ public class Main {
 
         while (true) {
             // --- AUTOMATIC REAPING POINT ---
-            // Check and print completed jobs immediately before showing the prompt
             reapCompletedJobs(originalOut, true);
 
             originalOut.print("$ ");
@@ -43,10 +45,8 @@ public class Main {
                 continue;
             }
 
-            // Keep the original command string intact before breaking it up into tokens
             String rawCommandString = input;
 
-            // Parse the input into distinct tokens/arguments correctly handling quotes and backslashes
             List<String> tokens = parseArguments(input);
             if (tokens.isEmpty()) {
                 continue;
@@ -72,7 +72,7 @@ public class Main {
                 }
             }
 
-            // Handle the commands pipeline if '|' is present
+            // Handle dual pipeline processing configurations dynamically
             if (pipeIndex != -1) {
                 List<String> leftCmdTokens = new ArrayList<>(tokens.subList(0, pipeIndex));
                 List<String> rightCmdTokens = new ArrayList<>(tokens.subList(pipeIndex + 1, tokens.size()));
@@ -82,54 +82,29 @@ public class Main {
                     continue;
                 }
 
-                String leftFullPath = findInPath(leftCmdTokens.get(0));
-                String rightFullPath = findInPath(rightCmdTokens.get(0));
+                // Create a memory bridge pipe coupling left command stdout to right command stdin
+                PipedOutputStream pipeOut = new PipedOutputStream();
+                PipedInputStream pipeIn = new PipedInputStream(pipeOut);
+                PrintStream leftOutStream = new PrintStream(pipeOut, true);
 
-                if (leftFullPath == null) {
-                    originalErr.println(leftCmdTokens.get(0) + ": command not found");
-                    continue;
-                }
-                if (rightFullPath == null) {
-                    originalErr.println(rightCmdTokens.get(0) + ": command not found");
-                    continue;
-                }
-
-                leftCmdTokens.set(0, leftFullPath);
-                rightCmdTokens.set(0, rightFullPath);
-
-                ProcessBuilder pbLeft = new ProcessBuilder(leftCmdTokens);
-                ProcessBuilder pbRight = new ProcessBuilder(rightCmdTokens);
-
-                pbLeft.directory(new File(System.getProperty("user.dir")));
-                pbRight.directory(new File(System.getProperty("user.dir")));
-
-                // Standard error and standard inputs are inherited natively
-                pbLeft.redirectInput(ProcessBuilder.Redirect.INHERIT);
-                pbLeft.redirectError(ProcessBuilder.Redirect.INHERIT);
-                pbRight.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                pbRight.redirectError(ProcessBuilder.Redirect.INHERIT);
-
-                List<ProcessBuilder> builders = List.of(pbLeft, pbRight);
-                List<Process> pipelineProcesses = ProcessBuilder.startPipeline(builders);
-
-                // For a 2-command pipeline, tracking the lifecycle depends on the rightmost command
-                Process finalProcess = pipelineProcesses.get(pipelineProcesses.size() - 1);
-
-                if (isBackground) {
-                    int assignedJobId = 1;
-                    if (!activeJobs.isEmpty()) {
-                        int maxId = 0;
-                        for (BackgroundJob job : activeJobs) {
-                            if (job.id > maxId) maxId = job.id;
-                        }
-                        assignedJobId = maxId + 1;
+                // Execute Left Side asynchronously or synchronously depending on context
+                Thread leftThread = new Thread(() -> {
+                    try {
+                        executeSingleCommand(leftCmdTokens, System.in, leftOutStream, originalErr);
+                    } catch (Exception e) {
+                        // Suppress execution bugs safely inside the branch thread
+                    } finally {
+                        leftOutStream.close();
                     }
-                    originalOut.println("[" + assignedJobId + "] " + finalProcess.pid());
-                    activeJobs.add(new BackgroundJob(assignedJobId, finalProcess, "Running", rawCommandString));
-                } else {
-                    // Wait for the final command in the pipeline to complete
-                    finalProcess.waitFor();
-                }
+                });
+
+                leftThread.start();
+
+                // Execute Right Side on the main process thread, pulling from the pipe buffer
+                executeSingleCommand(rightCmdTokens, pipeIn, originalOut, originalErr);
+
+                // Await pipeline finalization sequence safely
+                leftThread.join();
                 continue;
             }
 
@@ -176,7 +151,6 @@ public class Main {
                 }
             }
 
-            // If a redirection operator was found, truncate the tokens list so the command ignores them
             List<String> cmdTokens = tokens;
             if (redirectIndex != -1) {
                 cmdTokens = new ArrayList<>(tokens.subList(0, redirectIndex));
@@ -186,9 +160,6 @@ public class Main {
                 continue;
             }
 
-            String command = cmdTokens.get(0);
-
-            // Set up redirection stream if requested
             PrintStream fileOut = null;
             if (redirectFile != null) {
                 try {
@@ -203,149 +174,37 @@ public class Main {
                 }
             }
 
-            // Helper variables to easily direct output for builtins
             PrintStream outStream = (redirectFile != null && !isErrorRedirect) ? fileOut : originalOut;
             PrintStream errStream = (redirectFile != null && isErrorRedirect) ? fileOut : originalErr;
 
-            // --- COMMAND ROUTING ---
-            if (command.equals("exit")) {
-                if (fileOut != null) fileOut.close();
-                break;
-            }
-
-            else if (command.equals("echo")) {
-                List<String> echoArgs = cmdTokens.subList(1, cmdTokens.size());
-                String output = String.join(" ", echoArgs);
-                outStream.println(output);
-            }
-
-            else if (command.equals("pwd")) {
-                String output = System.getProperty("user.dir");
-                outStream.println(output);
-            }
-
-            else if (command.equals("jobs")) {
-                // --- BUILTIN REAPING POINT ---
-                // Print both Running and Done jobs, then clear Done items
-                reapCompletedJobs(outStream, false);
-            }
-
-            else if (command.equals("cd")) {
-                if (cmdTokens.size() < 2) continue;
-                String targetPath = cmdTokens.get(1);
-                String originalTarget = targetPath;
-
-                if (targetPath.equals("~")) {
-                    targetPath = System.getenv("HOME");
-                }
-
-                File currentDir = new File(System.getProperty("user.dir"));
-                File destination;
-
-                if (new File(targetPath).isAbsolute()) {
-                    destination = new File(targetPath);
-                } else {
-                    destination = new File(currentDir, targetPath);
-                }
-
-                try {
-                    destination = destination.getCanonicalFile();
-                    if (destination.exists() && destination.isDirectory()) {
-                        System.setProperty("user.dir", destination.getAbsolutePath());
-                    } else {
-                        errStream.println("cd: " + originalTarget + ": No such file or directory");
-                    }
-                } catch (Exception e) {
-                    errStream.println("cd: " + originalTarget + ": No such file or directory");
-                }
-            }
-
-            else if (command.equals("type")) {
-                if (cmdTokens.size() < 2) continue;
-                String targetCmd = cmdTokens.get(1);
-                String output;
-
-                if (targetCmd.equals("echo")  
-                    || targetCmd.equals("exit")
-                    || targetCmd.equals("type")
-                    || targetCmd.equals("pwd")
-                    || targetCmd.equals("cd")
-                    || targetCmd.equals("jobs")) { 
-                    output = targetCmd + " is a shell builtin";
-                } else {
-                    String fullPath = findInPath(targetCmd);
-                    if (fullPath != null) {
-                        output = targetCmd + " is " + fullPath;
-                    } else {
-                        output = targetCmd + ": not found";
-                    }
-                }
-                outStream.println(output);
-            }
-
-            else {
-                // External System Binaries (e.g., cat, ls, sleep)
+            // Handle execution metadata for standard background processes
+            if (isBackground && !isBuiltin(cmdTokens.get(0))) {
+                String command = cmdTokens.get(0);
                 String fullPath = findInPath(command);
-
                 if (fullPath != null) {
-                    if (command.contains(" ") || command.contains(File.separator)) {
-                        cmdTokens.set(0, fullPath);
-                    }
-
+                    cmdTokens.set(0, fullPath);
                     ProcessBuilder pb = new ProcessBuilder(cmdTokens);
                     pb.directory(new File(System.getProperty("user.dir")));
-                    
-                    if (redirectFile != null) {
-                        File targetFile = new File(redirectFile);
-                        if (isErrorRedirect) {
-                            if (isAppend) {
-                                pb.redirectError(ProcessBuilder.Redirect.appendTo(targetFile));
-                            } else {
-                                pb.redirectError(targetFile);
-                            }
-                            pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                        } else {
-                            if (isAppend) {
-                                pb.redirectOutput(ProcessBuilder.Redirect.appendTo(targetFile));
-                            } else {
-                                pb.redirectOutput(targetFile);
-                            }
-                            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                        }
-                        pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
-                    } else {
-                        pb.inheritIO();
-                    }
-                    
+                    pb.inheritIO();
                     Process process = pb.start();
-                    
-                    if (isBackground) {
-                        // --- DYNAMIC RECYCLING CALCULATION ---
-                        int assignedJobId = 1;
-                        if (!activeJobs.isEmpty()) {
-                            int maxId = 0;
-                            for (BackgroundJob job : activeJobs) {
-                                if (job.id > maxId) {
-                                    maxId = job.id;
-                                }
-                            }
-                            assignedJobId = maxId + 1;
-                        }
 
-                        // Print background tracking initialization metadata information
-                        originalOut.println("[" + assignedJobId + "] " + process.pid());
-                        
-                        // Register background metadata globally with child process entity
-                        activeJobs.add(new BackgroundJob(assignedJobId, process, "Running", rawCommandString));
-                    } else {
-                        process.waitFor();
+                    int assignedJobId = 1;
+                    if (!activeJobs.isEmpty()) {
+                        int maxId = 0;
+                        for (BackgroundJob job : activeJobs) {
+                            if (job.id > maxId) maxId = job.id;
+                        }
+                        assignedJobId = maxId + 1;
                     }
+                    originalOut.println("[" + assignedJobId + "] " + process.pid());
+                    activeJobs.add(new BackgroundJob(assignedJobId, process, "Running", rawCommandString));
                 } else {
                     errStream.println(command + ": command not found");
                 }
+            } else {
+                executeSingleCommand(cmdTokens, System.in, outStream, errStream);
             }
 
-            // Cleanup stream assets for the next cycle loop
             if (fileOut != null) {
                 fileOut.close();
             }
@@ -353,19 +212,121 @@ public class Main {
     }
 
     /**
-     * Reaps background processes, handles formatting states, and clears terminated instances.
-     * @param outStream    The target output stream to print to.
-     * @param showOnlyDone If true, prints only jobs that just transitioned to "Done". 
-     * If false, prints all current statuses (Both Running and Done).
+     * Determines whether a given target command maps to an internal shell builtin.
      */
+    private static boolean isBuiltin(String command) {
+        return command.equals("echo") || command.equals("exit") || command.equals("type") 
+            || command.equals("pwd") || command.equals("cd") || command.equals("jobs");
+    }
+
+    /**
+     * Dispatches execution routines, adapting flexibly to both built-ins and external paths.
+     */
+    private static void executeSingleCommand(List<String> cmdTokens, InputStream inStream, PrintStream outStream, PrintStream errStream) throws Exception {
+        String command = cmdTokens.get(0);
+
+        if (command.equals("exit")) {
+            System.exit(0);
+        }
+
+        else if (command.equals("echo")) {
+            List<String> echoArgs = cmdTokens.subList(1, cmdTokens.size());
+            String output = String.join(" ", echoArgs);
+            outStream.println(output);
+        }
+
+        else if (command.equals("pwd")) {
+            String output = System.getProperty("user.dir");
+            outStream.println(output);
+        }
+
+        else if (command.equals("jobs")) {
+            reapCompletedJobs(outStream, false);
+        }
+
+        else if (command.equals("cd")) {
+            if (cmdTokens.size() < 2) return;
+            String targetPath = cmdTokens.get(1);
+            String originalTarget = targetPath;
+
+            if (targetPath.equals("~")) {
+                targetPath = System.getenv("HOME");
+            }
+
+            File currentDir = new File(System.getProperty("user.dir"));
+            File destination = new File(targetPath).isAbsolute() ? new File(targetPath) : new File(currentDir, targetPath);
+
+            try {
+                destination = destination.getCanonicalFile();
+                if (destination.exists() && destination.isDirectory()) {
+                    System.setProperty("user.dir", destination.getAbsolutePath());
+                } else {
+                    errStream.println("cd: " + originalTarget + ": No such file or directory");
+                }
+            } catch (Exception e) {
+                errStream.println("cd: " + originalTarget + ": No such file or directory");
+            }
+        }
+
+        else if (command.equals("type")) {
+            if (cmdTokens.size() < 2) return;
+            String targetCmd = cmdTokens.get(1);
+            String output;
+
+            if (isBuiltin(targetCmd)) { 
+                output = targetCmd + " is a shell builtin";
+            } else {
+                String fullPath = findInPath(targetCmd);
+                if (fullPath != null) {
+                    output = targetCmd + " is " + fullPath;
+                } else {
+                    output = targetCmd + ": not found";
+                }
+            }
+            outStream.println(output);
+        }
+
+        else {
+            // External System Binaries execution module
+            String fullPath = findInPath(command);
+            if (fullPath != null) {
+                cmdTokens.set(0, fullPath);
+                ProcessBuilder pb = new ProcessBuilder(cmdTokens);
+                pb.directory(new File(System.getProperty("user.dir")));
+
+                // Direct streams contextually based on execution workflow
+                if (inStream == System.in) pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                if (outStream == System.out) pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                if (errStream == System.err) pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+
+                Process process = pb.start();
+
+                // Manually pipe dynamic runtime buffers if redirected via standard primitives
+                if (inStream != System.in) {
+                    inStream.transferTo(process.getOutputStream());
+                    process.getOutputStream().close();
+                }
+
+                if (outStream != System.out) {
+                    process.getInputStream().transferTo(outStream);
+                }
+                if (errStream != System.err) {
+                    process.getErrorStream().transferTo(errStream);
+                }
+
+                process.waitFor();
+            } else {
+                errStream.println(command + ": command not found");
+            }
+        }
+    }
+
     private static void reapCompletedJobs(PrintStream outStream, boolean showOnlyDone) {
         int totalJobs = activeJobs.size();
         List<BackgroundJob> jobsToRemove = new ArrayList<>();
 
         for (int i = 0; i < totalJobs; i++) {
             BackgroundJob job = activeJobs.get(i);
-            
-            // Allow a tiny 15ms window for OS asynchronous process structures to update cleanly
             boolean alive = job.process.isAlive();
             if (alive) {
                 try {
@@ -379,12 +340,10 @@ public class Main {
                 job.status = "Done";
             }
 
-            // Skip printing running jobs if we're only performing automatic prompt reaping
             if (showOnlyDone && job.status.equals("Running")) {
                 continue;
             }
 
-            // Calculate current markers dynamically based on the active state view index
             char marker = ' '; 
             if (i == totalJobs - 1) {
                 marker = '+'; 
@@ -400,21 +359,14 @@ public class Main {
                 jobsToRemove.add(job);
             }
 
-            // Print the job status row matching precise specifications
             outStream.printf("[%d]%c  %-24s%s\n", job.id, marker, job.status, displayCommand);
         }
-
-        // Clean out tracked jobs that have completed execution
         activeJobs.removeAll(jobsToRemove);
     }
 
-    /**
-     * Parses a command line string into a list of arguments, respecting single quotes, double quotes, and backslashes.
-     */
     private static List<String> parseArguments(String input) {
         List<String> tokens = new ArrayList<>();
         StringBuilder currentToken = new StringBuilder();
-        
         char currentQuote = '\0'; 
         boolean contentAdded = false; 
 
@@ -465,7 +417,6 @@ public class Main {
         if (contentAdded || currentToken.length() > 0) {
             tokens.add(currentToken.toString());
         }
-
         return tokens;
     }
 
@@ -474,7 +425,6 @@ public class Main {
         if (pathEnv == null) return null;
 
         String[] directories = pathEnv.split(File.pathSeparator);
-
         for (String dir : directories) {
             File file = new File(dir, command);
             if (file.exists() && file.isFile() && file.canExecute()) {
