@@ -78,7 +78,7 @@ public class Main {
                 boolean leftIsBuiltin = isBuiltin(leftCmdTokens.get(0));
                 boolean rightIsBuiltin = isBuiltin(rightCmdTokens.get(0));
 
-                // Optimised Pathway: Pure external-to-external process execution 
+                // Pure external-to-external process execution optimization
                 if (!leftIsBuiltin && !rightIsBuiltin) {
                     String leftFullPath = findInPath(leftCmdTokens.get(0));
                     String rightFullPath = findInPath(rightCmdTokens.get(0));
@@ -92,8 +92,9 @@ public class Main {
                         continue;
                     }
 
-                    leftCmdTokens.set(0, leftFullPath);
-                    rightCmdTokens.set(0, rightFullPath);
+                    // Preserve argv[0] unless it explicitly relies on file separators
+                    if (leftCmdTokens.get(0).contains(File.separator)) leftCmdTokens.set(0, leftFullPath);
+                    if (rightCmdTokens.get(0).contains(File.separator)) rightCmdTokens.set(0, rightFullPath);
 
                     ProcessBuilder pbLeft = new ProcessBuilder(leftCmdTokens);
                     ProcessBuilder pbRight = new ProcessBuilder(rightCmdTokens);
@@ -106,11 +107,10 @@ public class Main {
                     pbRight.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                     pbRight.redirectError(ProcessBuilder.Redirect.INHERIT);
 
-                    // Leverages OS level pipes cleanly allowing streaming commands like tail -f to work instantly
                     List<Process> pipeline = ProcessBuilder.startPipeline(List.of(pbLeft, pbRight));
                     pipeline.get(1).waitFor();
                 } else {
-                    // Hybrid Pathway: Involving shell built-ins
+                    // Hybrid Pipeline processing fallback (Built-ins involved)
                     PipedOutputStream pipeOut = new PipedOutputStream();
                     PipedInputStream pipeIn = new PipedInputStream(pipeOut);
                     PrintStream leftOutStream = new PrintStream(pipeOut, true);
@@ -119,7 +119,6 @@ public class Main {
                         try {
                             executeSingleCommand(leftCmdTokens, System.in, leftOutStream, originalErr);
                         } catch (Exception e) {
-                            // Safe catch block
                         } finally {
                             leftOutStream.close();
                         }
@@ -187,7 +186,9 @@ public class Main {
                 String command = cmdTokens.get(0);
                 String fullPath = findInPath(command);
                 if (fullPath != null) {
-                    cmdTokens.set(0, fullPath);
+                    if (command.contains(File.separator)) {
+                        cmdTokens.set(0, fullPath);
+                    }
                     ProcessBuilder pb = new ProcessBuilder(cmdTokens);
                     pb.directory(new File(System.getProperty("user.dir")));
                     pb.inheritIO();
@@ -261,8 +262,12 @@ public class Main {
         } else {
             String fullPath = findInPath(command);
             if (fullPath != null) {
-                cmdTokens.set(0, fullPath);
-                ProcessBuilder pb = new ProcessBuilder(cmdTokens);
+                List<String> exactArgs = new ArrayList<>(cmdTokens);
+                if (command.contains(File.separator)) {
+                    exactArgs.set(0, fullPath);
+                }
+
+                ProcessBuilder pb = new ProcessBuilder(exactArgs);
                 pb.directory(new File(System.getProperty("user.dir")));
 
                 if (inStream == System.in) pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
@@ -276,7 +281,6 @@ public class Main {
                         try {
                             byte[] buffer = new byte[4096];
                             int read;
-                            // Stream bytes immediately as they arrive without blocking on EOF
                             while ((read = inStream.read(buffer)) != -1) {
                                 process.getOutputStream().write(buffer, 0, read);
                                 process.getOutputStream().flush();
