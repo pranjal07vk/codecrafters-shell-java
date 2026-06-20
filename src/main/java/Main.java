@@ -1,6 +1,4 @@
 import java.io.File;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.Scanner;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,29 +42,27 @@ public class Main {
             }
 
             else {
-                // Split input by spaces to separate the command and its arguments
                 String[] parts = input.split(" ");
                 String command = parts[0];
                 
                 String fullPath = findInPath(command);
 
                 if (fullPath != null) {
-                    // Reconstruct the full command array for ProcessBuilder
-                    // e.g., ["/usr/bin/custom_exe", "arg1", "arg2"]
                     List<String> commandWithArgs = new ArrayList<>();
-                    commandWithArgs.add(fullPath);
+                    
+                    // PASS THE ORIGINAL COMMAND NAME HERE (e.g., "custom_exe_2330")
+                    // This ensures Arg #0 matches what the tester expects!
+                    commandWithArgs.add(command); 
+                    
                     for (int i = 1; i < parts.length; i++) {
                         commandWithArgs.add(parts[i]);
                     }
 
-                    // Use ProcessBuilder to start the external process
                     ProcessBuilder pb = new ProcessBuilder(commandWithArgs);
-                    
-                    // Redirect standard streams so the program interacts with your shell's console
                     pb.inheritIO(); 
                     
                     Process process = pb.start();
-                    process.waitFor(); // Wait for the external command to finish before prompting again
+                    process.waitFor();
                 } else {
                     System.out.println(input + ": command not found");
                 }
@@ -74,7 +70,6 @@ public class Main {
         }
     }
 
-    // Helper method to look up a command in the system PATH
     private static String findInPath(String command) {
         String pathEnv = System.getenv("PATH");
         if (pathEnv == null) return null;
