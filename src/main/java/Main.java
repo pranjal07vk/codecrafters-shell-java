@@ -4,6 +4,7 @@ import java.io.FileOutputStream;
 import java.util.Scanner;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 public class Main {
     // Helper class to store background job metadata
@@ -364,8 +365,17 @@ public class Main {
         for (int i = 0; i < totalJobs; i++) {
             BackgroundJob job = activeJobs.get(i);
             
-            // Non-blockingly check if background system process has finished
-            if (!job.process.isAlive()) {
+            // Allow a tiny 15ms window for OS asynchronous process structures to update cleanly
+            boolean alive = job.process.isAlive();
+            if (alive) {
+                try {
+                    alive = !job.process.waitFor(15, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    alive = job.process.isAlive();
+                }
+            }
+
+            if (!alive) {
                 job.status = "Done";
             }
 
