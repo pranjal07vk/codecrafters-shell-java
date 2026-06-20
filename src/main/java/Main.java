@@ -16,7 +16,7 @@ public class Main {
                 continue;
             }
 
-            // Parse the input into distinct tokens/arguments correctly handling single and double quotes
+            // Parse the input into distinct tokens/arguments correctly handling quotes and backslashes
             List<String> tokens = parseArguments(input);
             if (tokens.isEmpty()) {
                 continue;
@@ -105,13 +105,12 @@ public class Main {
     }
 
     /**
-     * Parses a command line string into a list of arguments, respecting single and double quotes.
+     * Parses a command line string into a list of arguments, respecting single quotes, double quotes, and unquoted backslashes.
      */
     private static List<String> parseArguments(String input) {
         List<String> tokens = new ArrayList<>();
         StringBuilder currentToken = new StringBuilder();
         
-        // Keeps track of the active quote block: '\0' means unquoted, '\'' is single, '"' is double
         char currentQuote = '\0'; 
         boolean contentAdded = false; 
 
@@ -119,12 +118,18 @@ public class Main {
             char c = input.charAt(i);
 
             if (currentQuote == '\0') {
-                // If we aren't inside quotes, check if we're opening a new quote block
-                if (c == '\'' || c == '"') {
+                // Handle unquoted backslash escaping
+                if (c == '\\') {
+                    // Check if there's a character following the backslash to escape
+                    if (i + 1 < input.length()) {
+                        i++; // Advance pointer to the escaped character
+                        currentToken.append(input.charAt(i));
+                        contentAdded = true;
+                    }
+                } else if (c == '\'' || c == '"') {
                     currentQuote = c;
                     contentAdded = true; 
                 } else if (c == ' ') {
-                    // Space outside quotes ends the current token
                     if (contentAdded || currentToken.length() > 0) {
                         tokens.add(currentToken.toString());
                         currentToken.setLength(0);
@@ -135,17 +140,14 @@ public class Main {
                     contentAdded = true;
                 }
             } else {
-                // If we are currently inside a quote block, check if this character closes it
                 if (c == currentQuote) {
-                    currentQuote = '\0'; // Return to unquoted state
+                    currentQuote = '\0'; 
                 } else {
-                    // Treat everything else (including alternative quotes and spaces) as literal characters
                     currentToken.append(c);
                 }
             }
         }
 
-        // Flush out any remaining token buffer content
         if (contentAdded || currentToken.length() > 0) {
             tokens.add(currentToken.toString());
         }
