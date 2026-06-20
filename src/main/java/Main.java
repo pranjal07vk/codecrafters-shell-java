@@ -30,14 +30,39 @@ public class Main {
 
             // 1. Handle "cd" command execution
             else if (input.startsWith("cd ")) {
-                String targetPath = input.substring(3).trim();
-                File directory = new File(targetPath);
 
-                if (directory.exists() && directory.isDirectory()) {
-                    // Update the tracked working directory property
-                    System.setProperty("user.dir", directory.getAbsolutePath());
+                String targetPath = input.substring(3).trim();
+
+                if (targetPath.equals("~")) {
+                    targetPath = System.getProperty("user.home");
+                }
+
+                File currentDir = new File(System.getProperty("user.dir"));
+
+                File destination;
+
+                if (new File(targetPath).isAbsolute()) {
+                    destination = new File(targetPath);
                 } else {
-                    System.out.println("cd: " + targetPath + ": No such file or directory");
+                    destination = new File(currentDir, targetPath);
+                }
+
+                try {
+                    destination = destination.getCanonicalFile();
+
+                    if (destination.exists() && destination.isDirectory()) {
+                        System.setProperty("user.dir",
+                        destination.getAbsolutePath());
+                    } else {
+                        System.out.println(
+                        "cd: " + targetPath +
+                        ": No such file or directory");
+                    }
+
+                } catch (Exception e) {
+                    System.out.println(
+                    "cd: " + targetPath +
+                    ": No such file or directory");
                 }
             }
 
