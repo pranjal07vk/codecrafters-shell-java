@@ -24,12 +24,20 @@ public class Main {
                 System.out.println(input.substring(5));
             }
 
+            // 1. Handle "pwd" command execution
+            else if (input.equals("pwd")) {
+                // System.getProperty("user.dir") reliably returns the current working directory
+                System.out.println(System.getProperty("user.dir"));
+            }
+
             else if (input.startsWith("type ")) {
                 String command = input.substring(5);
 
+                // 2. Add "pwd" to the recognized builtins list
                 if (command.equals("echo")  
                     || command.equals("exit")
-                    || command.equals("type")) {
+                    || command.equals("type")
+                    || command.equals("pwd")) {
                     System.out.println(command + " is a shell builtin");
                 } else {
                     String fullPath = findInPath(command);
@@ -49,9 +57,6 @@ public class Main {
 
                 if (fullPath != null) {
                     List<String> commandWithArgs = new ArrayList<>();
-                    
-                    // PASS THE ORIGINAL COMMAND NAME HERE (e.g., "custom_exe_2330")
-                    // This ensures Arg #0 matches what the tester expects!
                     commandWithArgs.add(command); 
                     
                     for (int i = 1; i < parts.length; i++) {
