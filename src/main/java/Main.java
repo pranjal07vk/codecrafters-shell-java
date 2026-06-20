@@ -152,10 +152,19 @@ public class Main {
             }
 
             else if (command.equals("jobs")) {
-                // List tracked jobs with proper spacing formatting applied
-                for (BackgroundJob job : activeJobs) {
-                    // %-24s pads "Running" with spaces to ensure a strict 24-character width block
-                    outStream.printf("[%d]+  %-24s%s\n", job.id, job.status, job.commandString);
+                int totalJobs = activeJobs.size();
+                for (int i = 0; i < totalJobs; i++) {
+                    BackgroundJob job = activeJobs.get(i);
+                    char marker = ' '; // Default fallback marker space
+
+                    if (i == totalJobs - 1) {
+                        marker = '+'; // Most recent background task
+                    } else if (i == totalJobs - 2) {
+                        marker = '-'; // Second most recent task
+                    }
+
+                    // Format string ensures precise positioning structure: [%d]%c  %-24s%s
+                    outStream.printf("[%d]%c  %-24s%s\n", job.id, marker, job.status, job.commandString);
                 }
             }
 
