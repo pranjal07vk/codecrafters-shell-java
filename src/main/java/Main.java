@@ -62,6 +62,76 @@ public class Main {
                 continue;
             }
 
+            // --- PIPELINE DETECTOR ---
+            int pipeIndex = -1;
+            for (int i = 0; i < tokens.size(); i++) {
+                if (tokens.get(i).equals("|")) {
+                    pipeIndex = i;
+                    break;
+                }
+            }
+
+            // Handle the commands pipeline if '|' is present
+            if (pipeIndex != -1) {
+                List<String> leftCmdTokens = new ArrayList<>(tokens.subList(0, pipeIndex));
+                List<String> rightCmdTokens = new ArrayList<>(tokens.subList(pipeIndex + 1, tokens.size()));
+
+                if (leftCmdTokens.isEmpty() || rightCmdTokens.isEmpty()) {
+                    originalErr.println("Shell error: Invalid pipeline configuration");
+                    continue;
+                }
+
+                String leftFullPath = findInPath(leftCmdTokens.get(0));
+                String rightFullPath = findInPath(rightCmdTokens.get(0));
+
+                if (leftFullPath == null) {
+                    originalErr.println(leftCmdTokens.get(0) + ": command not found");
+                    continue;
+                }
+                if (rightFullPath == null) {
+                    originalErr.println(rightCmdTokens.get(0) + ": command not found");
+                    continue;
+                }
+
+                leftCmdTokens.set(0, leftFullPath);
+                rightCmdTokens.set(0, rightFullPath);
+
+                ProcessBuilder pbLeft = new ProcessBuilder(leftCmdTokens);
+                ProcessBuilder pbRight = new ProcessBuilder(rightCmdTokens);
+
+                pbLeft.directory(new File(System.getProperty("user.dir")));
+                pbRight.directory(new File(System.getProperty("user.dir")));
+
+                // Standard error and standard inputs are inherited natively
+                pbLeft.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                pbLeft.redirectError(ProcessBuilder.Redirect.INHERIT);
+                pbRight.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                pbRight.redirectError(ProcessBuilder.Redirect.INHERIT);
+
+                List<ProcessBuilder> builders = List.of(pbLeft, pbRight);
+                List<Process> pipelineProcesses = ProcessBuilder.startPipeline(builders);
+
+                // For a 2-command pipeline, tracking the lifecycle depends on the rightmost command
+                Process finalProcess = pipelineProcesses.get(pipelineProcesses.size() - 1);
+
+                if (isBackground) {
+                    int assignedJobId = 1;
+                    if (!activeJobs.isEmpty()) {
+                        int maxId = 0;
+                        for (BackgroundJob job : activeJobs) {
+                            if (job.id > maxId) maxId = job.id;
+                        }
+                        assignedJobId = maxId + 1;
+                    }
+                    originalOut.println("[" + assignedJobId + "] " + finalProcess.pid());
+                    activeJobs.add(new BackgroundJob(assignedJobId, finalProcess, "Running", rawCommandString));
+                } else {
+                    // Wait for the final command in the pipeline to complete
+                    finalProcess.waitFor();
+                }
+                continue;
+            }
+
             // --- REDIRECTION HANDLING ---
             String redirectFile = null;
             int redirectIndex = -1;
@@ -283,7 +353,7 @@ public class Main {
 
     /**
      * Reaps background processes, handles formatting states, and clears terminated instances.
-     * @param outStream     The target output stream to print to.
+     * @param outStream    The target output stream to print to.
      * @param showOnlyDone If true, prints only jobs that just transitioned to "Done". 
      * If false, prints all current statuses (Both Running and Done).
      */
