@@ -58,6 +58,14 @@ public class Main {
                         isAppend = false;
                         break;
                     }
+                } else if (token.equals("2>>")) { // Catch standard error append operator
+                    if (i + 1 < tokens.size()) {
+                        redirectFile = tokens.get(i + 1);
+                        redirectIndex = i;
+                        isErrorRedirect = true;
+                        isAppend = true;
+                        break;
+                    }
                 }
             }
 
@@ -81,7 +89,6 @@ public class Main {
                     if (file.getParentFile() != null) {
                         file.getParentFile().mkdirs();
                     }
-                    // Use the isAppend boolean configuration flag here
                     fileOut = new PrintStream(new FileOutputStream(file, isAppend)); 
                 } catch (Exception e) {
                     originalErr.println("Shell error: Cannot write to file " + redirectFile);
@@ -177,11 +184,15 @@ public class Main {
                     if (redirectFile != null) {
                         File targetFile = new File(redirectFile);
                         if (isErrorRedirect) {
-                            pb.redirectError(targetFile);
+                            if (isAppend) {
+                                // Configure ProcessBuilder to append standard error safely
+                                pb.redirectError(ProcessBuilder.Redirect.appendTo(targetFile));
+                            } else {
+                                pb.redirectError(targetFile);
+                            }
                             pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                         } else {
                             if (isAppend) {
-                                // Configure ProcessBuilder to append standard out safely
                                 pb.redirectOutput(ProcessBuilder.Redirect.appendTo(targetFile));
                             } else {
                                 pb.redirectOutput(targetFile);
