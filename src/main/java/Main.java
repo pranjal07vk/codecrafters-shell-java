@@ -24,20 +24,32 @@ public class Main {
                 System.out.println(input.substring(5));
             }
 
-            // 1. Handle "pwd" command execution
             else if (input.equals("pwd")) {
-                // System.getProperty("user.dir") reliably returns the current working directory
                 System.out.println(System.getProperty("user.dir"));
+            }
+
+            // 1. Handle "cd" command execution
+            else if (input.startsWith("cd ")) {
+                String targetPath = input.substring(3).trim();
+                File directory = new File(targetPath);
+
+                if (directory.exists() && directory.isDirectory()) {
+                    // Update the tracked working directory property
+                    System.setProperty("user.dir", directory.getAbsolutePath());
+                } else {
+                    System.out.println("cd: " + targetPath + ": No such file or directory");
+                }
             }
 
             else if (input.startsWith("type ")) {
                 String command = input.substring(5);
 
-                // 2. Add "pwd" to the recognized builtins list
+                // 2. Add "cd" to the recognized builtins list
                 if (command.equals("echo")  
                     || command.equals("exit")
                     || command.equals("type")
-                    || command.equals("pwd")) {
+                    || command.equals("pwd")
+                    || command.equals("cd")) {
                     System.out.println(command + " is a shell builtin");
                 } else {
                     String fullPath = findInPath(command);
@@ -64,6 +76,10 @@ public class Main {
                     }
 
                     ProcessBuilder pb = new ProcessBuilder(commandWithArgs);
+                    
+                    // 3. Keep ProcessBuilder in sync with our updated working directory
+                    pb.directory(new File(System.getProperty("user.dir")));
+                    
                     pb.inheritIO(); 
                     
                     Process process = pb.start();
