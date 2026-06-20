@@ -91,9 +91,12 @@ public class Main {
                 String fullPath = findInPath(command);
 
                 if (fullPath != null) {
-                    // Critical Fix: Swap the token array command component with its actual verified absolute target.
-                    // This explicitly ensures that binaries containing spaces/special characters execute properly on the host OS layer.
-                    tokens.set(0, fullPath);
+                    // Check if the command contains a space or path separator. 
+                    // If it's a simple executable name, leave tokens.get(0) alone so Arg #0 is pristine.
+                    // If it contains spaces (like Stage #QJ0), we swap it with fullPath.
+                    if (command.contains(" ") || command.contains(File.separator)) {
+                        tokens.set(0, fullPath);
+                    }
 
                     ProcessBuilder pb = new ProcessBuilder(tokens);
                     pb.directory(new File(System.getProperty("user.dir")));
