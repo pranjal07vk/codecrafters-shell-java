@@ -117,6 +117,11 @@ public class Main {
                 outStream.println(output);
             }
 
+            else if (command.equals("jobs")) {
+                // For this stage, jobs is a builtin with an empty implementation.
+                // It generates no output and simply returns to the terminal input prompt loop.
+            }
+
             else if (command.equals("cd")) {
                 if (cmdTokens.size() < 2) continue;
                 String targetPath = cmdTokens.get(1);
@@ -156,7 +161,8 @@ public class Main {
                     || targetCmd.equals("exit")
                     || targetCmd.equals("type")
                     || targetCmd.equals("pwd")
-                    || targetCmd.equals("cd")) {
+                    || targetCmd.equals("cd")
+                    || targetCmd.equals("jobs")) { // Registered jobs here
                     output = targetCmd + " is a shell builtin";
                 } else {
                     String fullPath = findInPath(targetCmd);
@@ -185,7 +191,6 @@ public class Main {
                         File targetFile = new File(redirectFile);
                         if (isErrorRedirect) {
                             if (isAppend) {
-                                // Configure ProcessBuilder to append standard error safely
                                 pb.redirectError(ProcessBuilder.Redirect.appendTo(targetFile));
                             } else {
                                 pb.redirectError(targetFile);
