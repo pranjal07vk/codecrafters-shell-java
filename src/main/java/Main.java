@@ -21,8 +21,7 @@ public class Main {
         }
     }
 
-    // Global job counter and the list of active background jobs
-    private static int jobCounter = 1;
+    // Global list of active background jobs
     private static final List<BackgroundJob> activeJobs = new ArrayList<>();
 
     public static void main(String[] args) throws Exception {
@@ -250,12 +249,23 @@ public class Main {
                     Process process = pb.start();
                     
                     if (isBackground) {
+                        // --- DYNAMIC RECYCLING CALCULATION ---
+                        int assignedJobId = 1;
+                        if (!activeJobs.isEmpty()) {
+                            int maxId = 0;
+                            for (BackgroundJob job : activeJobs) {
+                                if (job.id > maxId) {
+                                    maxId = job.id;
+                                }
+                            }
+                            assignedJobId = maxId + 1;
+                        }
+
                         // Print background tracking initialization metadata information
-                        originalOut.println("[" + jobCounter + "] " + process.pid());
+                        originalOut.println("[" + assignedJobId + "] " + process.pid());
                         
                         // Register background metadata globally with child process entity
-                        activeJobs.add(new BackgroundJob(jobCounter, process, "Running", rawCommandString));
-                        jobCounter++;
+                        activeJobs.add(new BackgroundJob(assignedJobId, process, "Running", rawCommandString));
                     } else {
                         process.waitFor();
                     }
@@ -273,7 +283,7 @@ public class Main {
 
     /**
      * Reaps background processes, handles formatting states, and clears terminated instances.
-     * * @param outStream     The target output stream to print to.
+     * @param outStream     The target output stream to print to.
      * @param showOnlyDone If true, prints only jobs that just transitioned to "Done". 
      * If false, prints all current statuses (Both Running and Done).
      */
